@@ -1,4 +1,4 @@
-"""Read a few incident records from your ServiceNow instance."""
+"""Read a bounded set of incident records from your ServiceNow instance."""
 from src.servicenow_client import ServiceNowClient
 
 
@@ -7,11 +7,15 @@ def main() -> None:
     client.check_connection()
     print("Connected to ServiceNow successfully.")
 
-    incidents = client.get_records(
+    incidents = client.get_all_records(
         table="incident",
+        query="active=true",
         fields=("number", "short_description", "state", "priority"),
-        limit=5,
+        page_size=50,
+        max_records=200,
     )
+    print(f"Retrieved {len(incidents)} active incidents (maximum 200).")
+
     for incident in incidents:
         print(
             f"{incident.get('number', 'N/A')}: "
