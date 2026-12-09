@@ -1,15 +1,15 @@
 # ServiceNow API Toolkit
 
-A small, beginner-friendly Python project for connecting to a ServiceNow instance through its Table API. It includes a connection check and a safe example for reading incident records.
-
-> This is an independent community project, not an official ServiceNow product.
+A beginner-friendly Python toolkit for reading records from a ServiceNow instance through the Table API. This is an independent community project, not an official ServiceNow product.
 
 ## Features
 
-- Connect to a ServiceNow instance using environment variables.
-- Check connectivity with a lightweight incident query.
-- Read a limited number of incident records.
-- Keep credentials out of source code and Git history.
+- Connect using credentials stored in environment variables.
+- Check Table API connectivity.
+- Read a single page of records.
+- Fetch multiple pages with a configurable maximum record count.
+- Select only the fields needed by your script.
+- Run automated unit tests without a live ServiceNow instance.
 
 ## Requirements
 
@@ -18,46 +18,91 @@ A small, beginner-friendly Python project for connecting to a ServiceNow instanc
 
 ## Setup
 
-1. Clone this repository.
-2. Create and activate a virtual environment.
-3. Install dependencies:
+Clone the repository and create a virtual environment:
 
-   ```bash
-   python -m venv .venv
-   # Windows:
-   .venv\\Scripts\\activate
-   # macOS/Linux:
-   source .venv/bin/activate
-   pip install -r requirements.txt
-   ```
+```bash
+git clone https://github.com/adithyausa/servicenow-api-toolkit.git
+cd servicenow-api-toolkit
+python -m venv .venv
+```
 
-4. Copy `.env.example` to `.env` and fill in your instance URL and credentials.
-5. Run the example:
+Activate it:
 
-   ```bash
-   python examples/query_incidents.py
-   ```
+```bash
+# Windows PowerShell
+.venv\\Scripts\\Activate.ps1
 
-The `.env` file is ignored by Git. Never commit credentials, tokens, customer data, or exports.
+# macOS/Linux
+source .venv/bin/activate
+```
 
-## Configuration
+Install dependencies:
 
-Set these environment variables before running the example:
+```bash
+python -m pip install -r requirements.txt
+```
 
-- `SERVICENOW_INSTANCE`: your instance base URL, such as `https://example.service-now.com`
-- `SERVICENOW_USERNAME`: a dedicated integration account
-- `SERVICENOW_PASSWORD`: its password
+Copy `.env.example` to `.env` and enter your instance URL and integration account credentials. The `.env` file is ignored by Git.
 
-Use a least-privilege account and a non-production instance while learning. Your instance administrator may need to enable or authorize API access.
+Required variables:
 
-## Example output
+- `SERVICENOW_INSTANCE`: instance URL, such as `https://example.service-now.com`
+- `SERVICENOW_USERNAME`: integration username
+- `SERVICENOW_PASSWORD`: integration password
 
-The script prints a small set of incident fields. Actual results depend on your instance permissions and data.
+Use a least-privilege account and a non-production instance while learning. Never commit credentials, tokens, customer data, or production exports.
+
+## Run the example
+
+```bash
+python examples/query_incidents.py
+```
+
+The example checks connectivity and retrieves up to 200 active incidents in pages of 50. Change the query and selected fields to suit your authorized use case.
+
+## Use the client
+
+```python
+from src.servicenow_client import ServiceNowClient
+
+client = ServiceNowClient.from_environment()
+
+# Fetch one page (up to 100 records).
+records = client.get_records(
+    table="incident",
+    query="active=true",
+    fields=("number", "short_description", "priority"),
+    limit=25,
+    offset=0,
+)
+
+# Fetch multiple pages, with a hard cap to keep requests bounded.
+all_records = client.get_all_records(
+    table="incident",
+    query="active=true",
+    fields=("number", "short_description", "priority"),
+    page_size=100,
+    max_records=500,
+)
+```
+
+ServiceNow encoded queries are passed through as supplied. Only query tables and fields your account is authorized to access.
+
+## Run tests
+
+```bash
+python -m pytest -q
+```
+
+Tests use mocked HTTP responses and do not require ServiceNow credentials or a live instance.
 
 ## Project structure
 
 ```text
 servicenow-api-toolkit/
+├── .github/
+│   └── workflows/
+│       └── tests.yml
 ├── examples/
 │   └── query_incidents.py
 ├── src/
@@ -71,17 +116,17 @@ servicenow-api-toolkit/
 └── requirements.txt
 ```
 
-## Roadmap
-
-- Add pagination support.
-- Add automated tests with mocked HTTP responses.
-- Add examples for other tables with explicit allowlists.
-- Explore an AI-assisted incident summarizer using sanitized sample data only.
-
 ## Contributing
 
-Issues and pull requests are welcome. Please do not include secrets, proprietary scripts, customer information, or screenshots containing personal data.
+Issues and pull requests are welcome. Please include tests for behavior changes. Do not submit secrets, proprietary scripts, customer information, or screenshots containing personal data.
+
+## Roadmap
+
+- Add optional retry/backoff handling for transient API failures.
+- Add examples for additional ServiceNow tables.
+- Add support for OAuth authentication.
+- Explore an AI-assisted incident summarizer using sanitized sample data only.
 
 ## License
 
-MIT. See `LICENSE`.
+MIT. See [LICENSE](LICENSE).
