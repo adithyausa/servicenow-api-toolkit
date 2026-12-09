@@ -13,7 +13,7 @@ A beginner-friendly Python toolkit for reading records from a ServiceNow instanc
 
 ## Requirements
 
-- Python 3.9+
+- Python 3.10+
 - A ServiceNow instance and an account/application authorized to use the Table API.
 - An OpenAI API key only if you want to run the optional AI summarization example.
 
