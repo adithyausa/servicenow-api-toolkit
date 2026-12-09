@@ -36,6 +36,7 @@ class _OAuthTokenProvider:
         self.refresh_buffer = max(0, refresh_buffer)
         self._access_token: str | None = None
         self._expires_at = 0.0
+        self._effective_refresh_buffer = self.refresh_buffer
         self._lock = threading.Lock()
 
     def get_token(self, force_refresh: bool = False) -> str:
@@ -45,7 +46,7 @@ class _OAuthTokenProvider:
             if (
                 not force_refresh
                 and self._access_token
-                and now < self._expires_at - self.refresh_buffer
+                and now < self._expires_at - self._effective_refresh_buffer
             ):
                 return self._access_token
 
@@ -82,6 +83,8 @@ class _OAuthTokenProvider:
                 )
 
             self._access_token = token
+            # A short-lived token should not be considered stale immediately.
+            self._effective_refresh_buffer = min(self.refresh_buffer, expires_in * 0.1)
             self._expires_at = time.monotonic() + expires_in
             return token
 
