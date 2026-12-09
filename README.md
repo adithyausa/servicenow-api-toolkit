@@ -1,20 +1,21 @@
 # ServiceNow API Toolkit
 
-A beginner-friendly Python toolkit for reading records from a ServiceNow instance through the Table API. This is an independent community project, not an official ServiceNow product.
+A beginner-friendly Python toolkit for reading records from a ServiceNow instance through the Table API. It includes basic authentication, OAuth client-credentials authentication, bounded pagination, automated tests, and a sample AI incident summarizer. This is an independent community project, not an official ServiceNow product.
 
 ## Features
 
-- Connect using credentials stored in environment variables.
+- Connect using basic authentication or ServiceNow OAuth client credentials.
 - Check Table API connectivity.
-- Read a single page of records.
-- Fetch multiple pages with a configurable maximum record count.
+- Read one page or fetch multiple pages with a maximum record count.
 - Select only the fields needed by your script.
 - Run automated unit tests without a live ServiceNow instance.
+- Summarize fabricated, sanitized incident examples with an LLM.
 
 ## Requirements
 
 - Python 3.9+
-- A ServiceNow instance and an account authorized to use the Table API.
+- A ServiceNow instance and an account/application authorized to use the Table API.
+- An OpenAI API key only if you want to run the optional AI summarization example.
 
 ## Setup
 
@@ -42,42 +43,57 @@ Install dependencies:
 python -m pip install -r requirements.txt
 ```
 
-Copy `.env.example` to `.env` and enter your instance URL and integration account credentials. The `.env` file is ignored by Git.
+Copy `.env.example` to `.env` and set only the credentials for the authentication method you intend to use. The `.env` file is ignored by Git.
 
-Required variables:
+## Authentication
+
+### Basic authentication
+
+Set these variables:
 
 - `SERVICENOW_INSTANCE`: instance URL, such as `https://example.service-now.com`
 - `SERVICENOW_USERNAME`: integration username
 - `SERVICENOW_PASSWORD`: integration password
 
-Use a least-privilege account and a non-production instance while learning. Never commit credentials, tokens, customer data, or production exports.
-
-## Run the example
-
-```bash
-python examples/query_incidents.py
-```
-
-The example checks connectivity and retrieves up to 200 active incidents in pages of 50. Change the query and selected fields to suit your authorized use case.
-
-## Use the client
+Use:
 
 ```python
 from src.servicenow_client import ServiceNowClient
 
 client = ServiceNowClient.from_environment()
+```
 
-# Fetch one page (up to 100 records).
-records = client.get_records(
-    table="incident",
-    query="active=true",
-    fields=("number", "short_description", "priority"),
-    limit=25,
-    offset=0,
-)
+### OAuth client credentials
 
-# Fetch multiple pages, with a hard cap to keep requests bounded.
-all_records = client.get_all_records(
+Configure a ServiceNow OAuth application that supports the client-credentials grant. Set:
+
+- `SERVICENOW_INSTANCE`
+- `SERVICENOW_CLIENT_ID`
+- `SERVICENOW_CLIENT_SECRET`
+- `SERVICENOW_OAUTH_SCOPE` (optional)
+
+Use:
+
+```python
+from src.servicenow_client import ServiceNowClient
+
+client = ServiceNowClient.from_oauth_environment()
+```
+
+The client requests a token from `/oauth_token.do` and sends it as a Bearer token to the Table API. Client-credentials authentication represents the application, not an interactive user. Keep the client secret on a trusted server, use least-privilege scopes, and never place it in browser or mobile code. See the [ServiceNow client credentials grant documentation](https://www.servicenow.com/docs/r/platform-security/authentication/client-credentials-grant.html).
+
+## Read incident records
+
+```bash
+python examples/query_incidents.py
+```
+
+The example checks connectivity and retrieves up to 200 active incidents in pages of 50.
+
+## Use pagination
+
+```python
+records = client.get_all_records(
     table="incident",
     query="active=true",
     fields=("number", "short_description", "priority"),
@@ -86,7 +102,26 @@ all_records = client.get_all_records(
 )
 ```
 
-ServiceNow encoded queries are passed through as supplied. Only query tables and fields your account is authorized to access.
+The page size is capped at 100 and the maximum record count is bounded. ServiceNow encoded queries are passed through as supplied. Only query tables and fields your account is authorized to access.
+
+## AI incident summarization example
+
+The repository includes `examples/summarize_incidents.py`. It uses fabricated demo records, allowlists a small set of fields, and sends only those synthetic records to the OpenAI API.
+
+Set:
+
+- `OPENAI_API_KEY`
+- `OPENAI_MODEL` (optional; defaults to `gpt-6.2-astra`)
+
+Run:
+
+```bash
+python examples/summarize_incidents.py
+```
+
+This example does not retrieve incidents from your ServiceNow instance. It is deliberately disconnected from live incident data so you can learn the AI workflow without exposing real records.
+
+**Data protection:** Do not send real incident descriptions, customer details, employee information, credentials, secrets, or production data to an external AI service unless your organization has explicitly approved that use and the applicable data-processing controls. The field allowlist in the example is a basic safeguard, not a guarantee that arbitrary text is de-identified.
 
 ## Run tests
 
@@ -94,7 +129,7 @@ ServiceNow encoded queries are passed through as supplied. Only query tables and
 python -m pytest -q
 ```
 
-Tests use mocked HTTP responses and do not require ServiceNow credentials or a live instance.
+Tests use mocked HTTP responses and do not require ServiceNow credentials, an OpenAI API key, or a live instance.
 
 ## Project structure
 
@@ -104,7 +139,8 @@ servicenow-api-toolkit/
 │   └── workflows/
 │       └── tests.yml
 ├── examples/
-│   └── query_incidents.py
+│   ├── query_incidents.py
+│   └── summarize_incidents.py
 ├── src/
 │   └── servicenow_client.py
 ├── tests/
@@ -123,9 +159,9 @@ Issues and pull requests are welcome. Please include tests for behavior changes.
 ## Roadmap
 
 - Add optional retry/backoff handling for transient API failures.
+- Add OAuth token caching and refresh handling where supported.
 - Add examples for additional ServiceNow tables.
-- Add support for OAuth authentication.
-- Explore an AI-assisted incident summarizer using sanitized sample data only.
+- Add configurable privacy filters for approved AI workflows.
 
 ## License
 
