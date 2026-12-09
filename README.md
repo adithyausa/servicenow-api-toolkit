@@ -82,7 +82,7 @@ from src.servicenow_client import ServiceNowClient
 client = ServiceNowClient.from_oauth_environment()
 ```
 
-The client requests a token from `/oauth_token.do` and sends it as a Bearer token to the Table API. The token is cached in memory and reused until it reaches the refresh window (60 seconds before expiry by default). The client then requests a replacement token. If a Table API request returns HTTP 401, the client refreshes the token and retries that request once. Other HTTP errors are raised normally.
+The client requests a token from `/oauth_token.do` and sends it as a Bearer token to the Table API. The token is cached in memory and reused until it reaches the refresh window (60 seconds before expiry by default, capped at 10% of the token lifetime for short-lived tokens). The client then requests a replacement token. If a Table API request returns HTTP 401, the client refreshes the token and retries that request once. Other HTTP errors are raised normally.
 
 The token cache is local to the client instance and is not written to disk. If you create multiple client instances, each instance maintains its own token cache. Client-credentials authentication represents the application, not an interactive user. Keep the client secret on a trusted server, use least-privilege scopes, and never place it in browser or mobile code. See the [ServiceNow client credentials grant documentation](https://www.servicenow.com/docs/r/platform-security/authentication/client-credentials-grant.html).
 
