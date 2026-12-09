@@ -119,7 +119,7 @@ class ServiceNowClient:
                 limit=current_limit,
                 offset=len(records),
             )
-            records.extend(page)
+            records.extend(page[:current_limit])
             if len(page) < current_limit:
                 break
         return records
