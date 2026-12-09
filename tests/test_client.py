@@ -1,5 +1,5 @@
 """Unit tests for the ServiceNow client; no live instance is required."""
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 import requests
@@ -49,9 +49,7 @@ def test_rejects_invalid_limit_and_offset(client):
 
 def test_get_records_sends_expected_parameters(client):
     client.session.get = Mock(return_value=response_with([{"number": "INC001"}]))
-
     result = client.get_records("incident", fields=("number",), limit=5, offset=10)
-
     assert result == [{"number": "INC001"}]
     args, kwargs = client.session.get.call_args
     assert args[0] == "https://example.service-now.com/api/now/table/incident"
@@ -66,9 +64,7 @@ def test_get_all_records_fetches_multiple_pages(client):
         [{"number": "INC001"}, {"number": "INC002"}],
         [{"number": "INC003"}],
     ])
-
     result = client.get_all_records("incident", page_size=2, max_records=10)
-
     assert [record["number"] for record in result] == ["INC001", "INC002", "INC003"]
     assert client.get_records.call_args_list[0].kwargs["offset"] == 0
     assert client.get_records.call_args_list[1].kwargs["offset"] == 2
@@ -76,9 +72,7 @@ def test_get_all_records_fetches_multiple_pages(client):
 
 def test_get_all_records_respects_max_records(client):
     client.get_records = Mock(return_value=[{"number": f"INC{i:03}"} for i in range(3)])
-
     result = client.get_all_records("incident", page_size=3, max_records=5)
-
     assert len(result) == 5
     assert client.get_records.call_count == 2
     assert client.get_records.call_args_list[1].kwargs["limit"] == 2
@@ -95,6 +89,40 @@ def test_http_errors_are_propagated(client):
     response = Mock()
     response.raise_for_status.side_effect = requests.HTTPError("Unauthorized")
     client.session.get = Mock(return_value=response)
-
     with pytest.raises(requests.HTTPError):
         client.get_records("incident")
+
+
+@patch("src.servicenow_client.requests.post")
+def test_oauth_client_credentials_creates_bearer_client(mock_post, monkeypatch):
+    from src.servicenow_client import ServiceNowClient
+
+    monkeypatch.setenv("SERVICENOW_INSTANCE", "https://example.service-now.com")
+    monkeypatch.setenv("SERVICENOW_CLIENT_ID", "client-id")
+    monkeypatch.setenv("SERVICENOW_CLIENT_SECRET", "client-secret")
+    monkeypatch.setenv("SERVICENOW_OAUTH_SCOPE", "incident_read")
+    token_response = Mock()
+    token_response.json.return_value = {"access_token": "test-token", "expires_in": 1800}
+    token_response.raise_for_status.return_value = None
+    mock_post.return_value = token_response
+
+    oauth_client = ServiceNowClient.from_oauth_environment()
+
+    assert oauth_client.session.headers["Authorization"] == "Bearer test-token"
+    assert mock_post.call_args.args[0] == "https://example.service-now.com/oauth_token.do"
+    assert mock_post.call_args.kwargs["data"]["grant_type"] == "client_credentials"
+    assert mock_post.call_args.kwargs["data"]["scope"] == "incident_read"
+
+
+@patch("src.servicenow_client.requests.post")
+def test_oauth_requires_access_token(mock_post, monkeypatch):
+    monkeypatch.setenv("SERVICENOW_INSTANCE", "https://example.service-now.com")
+    monkeypatch.setenv("SERVICENOW_CLIENT_ID", "client-id")
+    monkeypatch.setenv("SERVICENOW_CLIENT_SECRET", "client-secret")
+    token_response = Mock()
+    token_response.json.return_value = {"token_type": "Bearer"}
+    token_response.raise_for_status.return_value = None
+    mock_post.return_value = token_response
+
+    with pytest.raises(RuntimeError, match="access_token"):
+        ServiceNowClient.from_oauth_environment()
