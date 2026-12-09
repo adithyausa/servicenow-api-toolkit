@@ -7,11 +7,86 @@ from __future__ import annotations
 
 import os
 import re
+import threading
+import time
 from typing import Any
 from urllib.parse import urlparse
 
 import requests
 from dotenv import load_dotenv
+
+
+class _OAuthTokenProvider:
+    """Keep an OAuth token in memory and refresh it shortly before expiry."""
+
+    def __init__(
+        self,
+        token_url: str,
+        client_id: str,
+        client_secret: str,
+        scope: str = "",
+        timeout: int = 20,
+        refresh_buffer: int = 60,
+    ):
+        self.token_url = token_url
+        self.client_id = client_id
+        self.client_secret = client_secret
+        self.scope = scope
+        self.timeout = timeout
+        self.refresh_buffer = max(0, refresh_buffer)
+        self._access_token: str | None = None
+        self._expires_at = 0.0
+        self._effective_refresh_buffer = self.refresh_buffer
+        self._lock = threading.Lock()
+
+    def get_token(self, force_refresh: bool = False) -> str:
+        """Return a cached token, refreshing it when it is near expiry."""
+        with self._lock:
+            now = time.monotonic()
+            if (
+                not force_refresh
+                and self._access_token
+                and now < self._expires_at - self._effective_refresh_buffer
+            ):
+                return self._access_token
+
+            form = {
+                "grant_type": "client_credentials",
+                "client_id": self.client_id,
+                "client_secret": self.client_secret,
+            }
+            if self.scope:
+                form["scope"] = self.scope
+
+            response = requests.post(
+                self.token_url,
+                data=form,
+                headers={"Accept": "application/json"},
+                timeout=self.timeout,
+            )
+            response.raise_for_status()
+            payload = response.json()
+            token = payload.get("access_token")
+            if not token:
+                raise RuntimeError(
+                    "ServiceNow OAuth response did not include access_token."
+                )
+            try:
+                expires_in = int(payload.get("expires_in", 1800))
+            except (TypeError, ValueError) as exc:
+                raise RuntimeError(
+                    "ServiceNow OAuth response included an invalid expires_in value."
+                ) from exc
+            if expires_in <= 0:
+                raise RuntimeError(
+                    "ServiceNow OAuth response included a non-positive expires_in value."
+                )
+
+            self._access_token = token
+            # A short-lived token should not be considered stale immediately.
+            self._effective_refresh_buffer = min(self.refresh_buffer, expires_in * 0.1)
+            self._expires_at = time.monotonic() + expires_in
+            return token
 
 
 class ServiceNowClient:
@@ -24,6 +99,7 @@ class ServiceNowClient:
         password: str = "",
         timeout: int = 20,
         bearer_token: str | None = None,
+        token_provider: _OAuthTokenProvider | None = None,
     ):
         parsed = urlparse(instance)
         if parsed.scheme != "https" or not parsed.netloc:
@@ -35,6 +111,7 @@ class ServiceNowClient:
 
         self.base_url = instance.rstrip("/")
         self.timeout = timeout
+        self._token_provider = token_provider
         self.session = requests.Session()
         self.session.headers.update({"Accept": "application/json"})
         if bearer_token:
@@ -58,10 +135,11 @@ class ServiceNowClient:
 
     @classmethod
     def from_oauth_environment(cls) -> "ServiceNowClient":
-        """Get a ServiceNow OAuth client-credentials token and create a bearer client.
+        """Build a client using cached ServiceNow OAuth client-credentials tokens.
 
-        The ServiceNow instance must have a client application configured for
-        the client-credentials grant. Keep the client secret on a trusted server.
+        Tokens are kept in memory and refreshed shortly before expiry. A single
+        retry with a fresh token is made if the Table API responds with HTTP 401.
+        Keep the client secret on a trusted server.
         """
         load_dotenv()
         instance = os.getenv("SERVICENOW_INSTANCE", "").strip()
@@ -78,26 +156,17 @@ class ServiceNowClient:
         if parsed.scheme != "https" or not parsed.netloc:
             raise ValueError("SERVICENOW_INSTANCE must be a valid HTTPS URL.")
 
-        form = {
-            "grant_type": "client_credentials",
-            "client_id": client_id,
-            "client_secret": client_secret,
-        }
-        if scope:
-            form["scope"] = scope
-
-        response = requests.post(
-            f"{instance.rstrip('/')}/oauth_token.do",
-            data=form,
-            headers={"Accept": "application/json"},
-            timeout=20,
+        provider = _OAuthTokenProvider(
+            token_url=f"{instance.rstrip('/')}/oauth_token.do",
+            client_id=client_id,
+            client_secret=client_secret,
+            scope=scope,
         )
-        response.raise_for_status()
-        payload = response.json()
-        token = payload.get("access_token")
-        if not token:
-            raise RuntimeError("ServiceNow OAuth response did not include access_token.")
-        return cls(instance, bearer_token=token)
+        return cls(
+            instance,
+            bearer_token=provider.get_token(),
+            token_provider=provider,
+        )
 
     @staticmethod
     def _validate_table(table: str) -> None:
@@ -128,17 +197,20 @@ class ServiceNowClient:
         if offset < 0:
             raise ValueError("offset cannot be negative.")
 
-        response = self.session.get(
-            f"{self.base_url}/api/now/table/{table}",
-            params={
-                "sysparm_query": query,
-                "sysparm_fields": ",".join(fields),
-                "sysparm_limit": limit,
-                "sysparm_offset": offset,
-                "sysparm_display_value": "true",
-            },
-            timeout=self.timeout,
-        )
+        url = f"{self.base_url}/api/now/table/{table}"
+        params = {
+            "sysparm_query": query,
+            "sysparm_fields": ",".join(fields),
+            "sysparm_limit": limit,
+            "sysparm_offset": offset,
+            "sysparm_display_value": "true",
+        }
+        response = self.session.get(url, params=params, timeout=self.timeout)
+        if response.status_code == 401 and self._token_provider is not None:
+            token = self._token_provider.get_token(force_refresh=True)
+            self.session.headers["Authorization"] = f"Bearer {token}"
+            response = self.session.get(url, params=params, timeout=self.timeout)
+
         response.raise_for_status()
         records = response.json().get("result", [])
         if not isinstance(records, list):
