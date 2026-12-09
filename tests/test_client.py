@@ -167,6 +167,32 @@ def test_oauth_token_refreshes_when_expired(mock_post):
 
 
 @patch("src.servicenow_client.requests.post")
+def test_oauth_short_lived_token_uses_smaller_refresh_buffer(mock_post):
+    mock_post.side_effect = [
+        token_response("short-lived-token", expires_in=30),
+        token_response("replacement-token", expires_in=30),
+    ]
+    provider = _OAuthTokenProvider(
+        "https://example.service-now.com/oauth_token.do",
+        "client-id",
+        "client-secret",
+        refresh_buffer=60,
+    )
+
+    # With a 30-second token, the effective refresh buffer is 3 seconds,
+    # rather than the default 60 seconds.
+    with patch(
+        "src.servicenow_client.time.monotonic",
+        side_effect=[100.0, 100.0, 120.0, 128.0, 128.0],
+    ):
+        assert provider.get_token() == "short-lived-token"
+        assert provider.get_token() == "short-lived-token"
+        assert provider.get_token() == "replacement-token"
+
+    assert mock_post.call_count == 2
+
+
+@patch("src.servicenow_client.requests.post")
 def test_oauth_refreshes_once_after_table_api_unauthorized(mock_post):
     mock_post.side_effect = [
         token_response("old-token"),
